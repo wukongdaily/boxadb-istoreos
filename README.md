@@ -16,7 +16,7 @@
 装完在 LuCI「服务 ▸ 盒子助手」打开。
 
 ## 截图
-[<img src="screenshot/screenshot.jpg" width="1080" alt="盒子助手界面">](https://raw.githubusercontent.com/wukongdaily/boxadb-istoreos/main/screenshot/screenshot.jpg)
+[<img src="screenshot/screenshot.png" width="1080" alt="盒子助手界面">](https://raw.githubusercontent.com/wukongdaily/boxadb-istoreos/main/screenshot/screenshot.png)
 
 ## 使用前提：[运行时环境](https://github.com/wukongdaily/boxadb-istoreos/wiki)
 
