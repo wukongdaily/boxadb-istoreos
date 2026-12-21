@@ -4,12 +4,13 @@
 # differs: opkg control + conffiles + postinst/prerm/postrm, meta json under
 # usr/lib/opkg/meta, tar container via scripts/ipk-pack.py (USTAR, no PAX).
 #
-# Usage: FROM=<fnos-app-dir> DESKTOP=<main-repo-dir> ./build-ipk.sh
+# Usage: FROM=<fnos-app-dir> ./build-ipk.sh   # pair/ + frontend both from the fnOS repo
 # Env:   PKG_VERSION / PKG_RELEASE
 set -eu
 
 PKG_NAME=boxadb
 PKG_VERSION=${PKG_VERSION:-0.1.0}
+APP_VERSION=${APP_VERSION:-0.1.30}    # shown on the in-app About page (v+this)
 PKG_RELEASE=${PKG_RELEASE:-2}
 PKG_ARCH=${PKG_ARCH:-all}
 FROM=${FROM:-}
@@ -29,27 +30,44 @@ cp -R "$ROOT/files/"* "$DATA/"
 mkdir -p "$DATA/www/luci-static/resources/view/boxadb"
 cp -R "$ROOT/htdocs/luci-static/resources/view/boxadb/"* "$DATA/www/luci-static/resources/view/boxadb/"
 
-# pair/ (protocol source of truth) comes from the fnOS repo; bridge.js is iStoreOS's own copy
+# pair/ (protocol source of truth) and the frontend (www) both come from the fnOS
+# repo (now standalone, latest UI); bridge.js / devices.js are iStoreOS's own copies.
+# fnOS-only www/fnos/ is not copied — its guarded dynamic import simply hides the NAS picker.
 if [ -n "$FROM" ]; then
 	mkdir -p "$DATA/usr/share/boxadb"
 	cp -R "$FROM/server/pair" "$DATA/usr/share/boxadb/"
+	mkdir -p "$DATA/usr/share/boxadb/www"
+	cp "$FROM/www/index.html" "$DATA/usr/share/boxadb/www/"
+	cp -R "$FROM/www/css" "$FROM/www/js" "$FROM/www/assets" "$DATA/usr/share/boxadb/www/"
+	sed -i.bak 's|github.com/wukongdaily/boxadb-fnos|github.com/wukongdaily/boxadb-istoreos|g' "$DATA/usr/share/boxadb/www/index.html" && rm -f "$DATA/usr/share/boxadb/www/index.html.bak"
+	# about page branding: fnOS 版 -> iStoreOS 版（标题行 + 正文描述行）
+	sed -i.bak 's|盒子助手 · BoxADB（飞牛 fnOS 版）|盒子助手 · BoxADB（iStoreOS版）|g' "$DATA/usr/share/boxadb/www/index.html" && rm -f "$DATA/usr/share/boxadb/www/index.html.bak"
+	sed -i.bak 's|装在你的飞牛 NAS 上|装在 iStoreOS 路由器上|g' "$DATA/usr/share/boxadb/www/index.html" && rm -f "$DATA/usr/share/boxadb/www/index.html.bak"
+	# compact the remote-control layout (was too tall)
+	cat >> "$DATA/usr/share/boxadb/www/css/style.css" <<'CSS'
+
+/* iStoreOS: 遥控器布局压缩（减少纵向高度） */
+.remote-wrap{gap:20px}
+.remote{padding:16px;max-width:260px;border-radius:22px}
+.remote-top{margin-bottom:10px}
+.vol-row{margin-bottom:10px}
+.rkey{width:46px;height:46px;font-size:15px}
+.nav-row,.media-row{margin-top:8px;gap:8px}
+.dpad{width:150px;height:150px}
+CSS
 fi
 
-if [ -n "$DESKTOP" ]; then
-	mkdir -p "$DATA/usr/share/boxadb/www"
-	cp "$DESKTOP/index.html" "$DATA/usr/share/boxadb/www/"
-	cp -R "$DESKTOP/css" "$DESKTOP/js" "$DATA/usr/share/boxadb/www/"
-	[ -d "$DESKTOP/assets" ] && cp -R "$DESKTOP/assets" "$DATA/usr/share/boxadb/www/"
-	sed -i.bak 's|https://github.com/wukongdaily/boxadb"|https://github.com/wukongdaily/boxadb-istoreos"|g' "$DATA/usr/share/boxadb/www/index.html" && rm -f "$DATA/usr/share/boxadb/www/index.html.bak"
-fi
+# version file the bridge reads at runtime (about page shows "v"+this)
+mkdir -p "$DATA/usr/share/boxadb"
+printf '%s' "$APP_VERSION" > "$DATA/usr/share/boxadb/version"
 
 # TLS 证书由设备首启时 gen-tls.sh 按当前 LAN IP 动态生成（含 serverAuth），构建期不内置
 
 # ---- 2. iStore app store metadata (opkg path: usr/lib/opkg/meta) ----
 mkdir -p "$DATA/usr/lib/opkg/meta"
-if [ -n "$DESKTOP" ] && [ -f "$DESKTOP/assets/AppIcon.png" ]; then
+if [ -n "$FROM" ] && [ -f "$FROM/www/assets/logo.png" ]; then
 	mkdir -p "$DATA/www/luci-static/resources/app-icons"
-	cp "$DESKTOP/assets/AppIcon.png" "$DATA/www/luci-static/resources/app-icons/$PKG_NAME.png"
+	cp "$FROM/www/assets/logo.png" "$DATA/www/luci-static/resources/app-icons/$PKG_NAME.png"
 fi
 cat > "$DATA/usr/lib/opkg/meta/$PKG_NAME.json" <<EOF
 {
@@ -59,11 +77,11 @@ cat > "$DATA/usr/lib/opkg/meta/$PKG_NAME.json" <<EOF
   "entry": "/cgi-bin/luci/admin/services/boxadb",
   "author": "wukongdaily",
   "website": "https://github.com/wukongdaily/boxadb-istoreos",
-  "version": "$PKG_VERSION",
+  "version": "$APP_VERSION",
   "release": $PKG_RELEASE,
   "arch": ["x86_64", "aarch64"],
-  "description": "Android 盒子/电视的网页 ADB 助手：无线配对、安装应用、终端、遥控器。",
-  "description_en": "Web ADB assistant for Android TV boxes: wireless pairing, install, terminal, remote.",
+  "description": "Android 盒子/电视的网页 ADB 助手：无线配对、安装应用、终端、文字输入、遥控器。",
+  "description_en": "Web ADB assistant for Android TV boxes: wireless pairing, install, terminal, text input, remote.",
   "uci": "boxadb",
   "tags": ["tools"],
   "depends": ["boxadb"]

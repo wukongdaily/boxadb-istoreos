@@ -104,7 +104,7 @@ return view.extend({
 					}, '×')
 				]));
 
-			return E('div', { 'class': 'cbi-section' }, [
+			return E('div', { 'class': 'cbi-section' }, [ E('style', {}, '.cbi-page-actions{display:none!important}'),
 				E('h2', {}, '盒子助手'),
 				dismissed ? '' : hint,
 				E('iframe', {
@@ -115,7 +115,7 @@ return view.extend({
 		}
 
 		if (!enabled) {
-			return E('div', { 'class': 'cbi-section' }, [
+			return E('div', { 'class': 'cbi-section' }, [ E('style', {}, '.cbi-page-actions{display:none!important}'),
 				E('h2', {}, '盒子助手'),
 				E('div', { 'class': 'alert-message warning' },
 					'首次使用：盒子助手需要 Node.js 24 运行时环境（后端桥基于 Node.js 运行）。'),
@@ -134,7 +134,7 @@ return view.extend({
 			]);
 		}
 
-		return E('div', { 'class': 'cbi-section' }, [
+		return E('div', { 'class': 'cbi-section' }, [ E('style', {}, '.cbi-page-actions{display:none!important}'),
 			E('h2', {}, '盒子助手'),
 			E('div', { 'class': 'alert-message warning' },
 				'服务已启用但未能启动，通常是还没准备好 Node.js 24 运行时环境。'),

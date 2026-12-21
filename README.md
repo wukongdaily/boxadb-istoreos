@@ -38,11 +38,12 @@
 - **[boxadb（Docker版）](https://hub.docker.com/r/wukongdaily/boxadb)** —— 盒子助手跑在任何NAS或软路由上、手机在客厅也能开网页连盒子。
 - **boxadb-istoreos（本项目 · iStoreOS 版）** —— 盒子助手跑在 iStoreOS 路由器上
 
-## 第三方组件致谢（均为 MIT）
+## 第三方组件致谢
 
-- **[@yume-chan/ya-webadb (Tango)](https://github.com/yume-chan/ya-webadb)** —— ADB 协议引擎（Simon Chan）
-- **[xterm.js](https://xtermjs.org/)** —— 浏览器终端
-- **[fflate](https://github.com/101arrowz/fflate)** —— APK/XAPK 解包
+- **[@yume-chan/ya-webadb (Tango)](https://github.com/yume-chan/ya-webadb)** —— ADB 协议引擎（Simon Chan，MIT）
+- **[xterm.js](https://xtermjs.org/)** —— 浏览器终端（MIT）
+- **[fflate](https://github.com/101arrowz/fflate)** —— APK/XAPK 解包（MIT）
+- **[ADBKeyBoard](https://github.com/senzhk/ADBKeyBoard)** —— 文本输入功能随附安装到盒子的输入法（GPL-2.0，源码与许可证见包内 `assets/ADBKeyboard-GPL-2.0.txt`、`ADBKeyboard-NOTICE.txt`）
 
 ## 许可
 

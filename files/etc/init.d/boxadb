@@ -29,12 +29,15 @@ start_service() {
 	# 首启/重启按当前 LAN IP 确保 TLS 证书（含 serverAuth，浏览器才能握手）
 	"$GENTLS" 2>/dev/null || true
 
+	# 版本号从构建期写入的文件读取，经 env 传给桥（不依赖 node __dirname 兜底）
+	ver=$(cat /usr/share/boxadb/version 2>/dev/null)
+
 	procd_open_instance
 	# wrap requires a whitelisted first argument: "node"
 	# procd env params overwrite (not append): all vars must be passed in one call
 	# GATEWAY_PREFIX=/ maps to root path (empty string would fall back to /app/boxadb in bridge)
 	procd_set_param command "$node" node "$BRIDGE"
-	procd_set_param env PORT="$port" WEB_ROOT=/usr/share/boxadb/www GATEWAY_PREFIX=/ BOXADB_BIND=0.0.0.0 TRIM_PKGVAR=/etc/boxadb BOXADB_TLS_PORT="$tls_port" BOXADB_TLS_CERT=/etc/boxadb/tls/cert.pem BOXADB_TLS_KEY=/etc/boxadb/tls/key.pem
+	procd_set_param env PORT="$port" WEB_ROOT=/usr/share/boxadb/www GATEWAY_PREFIX=/ BOXADB_BIND=0.0.0.0 TRIM_PKGVAR=/etc/boxadb BOXADB_TLS_PORT="$tls_port" BOXADB_TLS_CERT=/etc/boxadb/tls/cert.pem BOXADB_TLS_KEY=/etc/boxadb/tls/key.pem BOXADB_VERSION="$ver"
 	procd_set_param stderr 1
 	procd_set_param respawn 3600 5 5
 	procd_close_instance

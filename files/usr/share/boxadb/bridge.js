@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 'use strict';
 
-// 盒子助手 · 飞牛 fnOS 服务端（MIT）
+// 盒子助手 · iStoreOS 桥（MIT）
 // 职责只有两件事：
-//   1) 把盒子助手的网页（app/www）发给浏览器；
+//   1) 把盒子助手的网页（www）发给浏览器；
 //   2) 在浏览器的 WebSocket 与局域网盒子之间搬运 TCP 字节。
 // 本服务不解析 ADB 协议——ADB 全部由浏览器端的 MIT 引擎处理，
 // 这里只是 WebSocket(RFC 6455, IETF 公开规范) 与 TCP 之间的透明管道。
 //
-// 运行形态：飞牛统一网关把 https://<NAS>/app/boxadb/* 校验登录态后
-// 转发到本服务的 Unix socket；页面与桥同源，因此不存在混合内容问题。
+// 运行形态：iStoreOS 无统一网关，桥以系统 web 服务器之外的独立端口直接对外：
+// 经 mise wrap 的 Node 拉起，TCP 监听 BOXADB_BIND，并可选 BOXADB_TLS_PORT 起 https
+// （WebCrypto 生成 ADB 密钥要求 secure context）。
 
 const http = require('node:http');
 const fs = require('node:fs');
@@ -22,6 +23,7 @@ const mdns = require('./pair/mdns.js');
 const keystore = require('./pair/keystore.js');
 const wireless = require('./pair/index.js');
 const pairApi = require('./pair/api.js');
+const devices = require('./devices.js');
 
 // ── 配置（飞牛生命周期注入；本地开发可省略）──
 const conf = {
@@ -40,6 +42,11 @@ const conf = {
   tlsPort: Number(process.env.BOXADB_TLS_PORT || 0),
   tlsCert: process.env.BOXADB_TLS_CERT || '',
   tlsKey: process.env.BOXADB_TLS_KEY || '',
+  // 版本号：iStoreOS 无网关，构建期把版本写进 /usr/share/boxadb/version，运行期读取；
+  // 也可用 BOXADB_VERSION 覆盖。缺失则为空串，前端关于页只显示不带版本。
+  version: process.env.BOXADB_VERSION || (() => {
+    try { return fs.readFileSync(path.join(__dirname, 'version'), 'utf8').trim(); } catch { return ''; }
+  })(),
 };
 
 // ── WebSocket 帧编解码（按 RFC 6455 实现；服务端发出帧不加掩码）──
@@ -262,7 +269,8 @@ function markSelfHosted(buf) {
   if (j < 0) return buf;
   const at = j + 1;
   const meta = `\n<meta name="boxadb-mode" content="selfhosted"><meta name="boxadb-prefix" content="${conf.prefix}">`
-    + (conf.tlsPort ? `<meta name="boxadb-tls-port" content="${conf.tlsPort}">` : '');
+    + (conf.tlsPort ? `<meta name="boxadb-tls-port" content="${conf.tlsPort}">` : '')
+    + (conf.version ? `<meta name="boxadb-version" content="${conf.version}">` : '');
   return Buffer.from(s.slice(0, at) + meta + s.slice(at), 'utf8');
 }
 
@@ -433,6 +441,75 @@ async function handleDiscover(req, res) {
 
 const url_q = (req, k) => { try { return new URL(req.url, 'http://x').searchParams.get(k) || ''; } catch { return ''; } };
 
+// ── 设备列表（持久化在 stateDir，跨端共享）──
+async function handleDevicesGet(req, res) {
+  if (!apiGuard(req, res)) return;
+  json(res, 200, { devices: devices.list() });
+}
+// 扫描局域网：主力 = 并行 TCP 探 :5555（多数盒子开 USB 调试即在 5555 监听）；补充 = mDNS 无线调试广播。
+function portOpen(ip, port, ms) {
+  return new Promise((resolve) => {
+    const sk = net.connect({ host: ip, port });
+    const done = (v) => { clearTimeout(t); try { sk.destroy(); } catch {} resolve(v); };
+    const t = setTimeout(() => done(false), ms);
+    sk.once('connect', () => done(true));
+    sk.once('error', () => done(false));
+  });
+}
+function localSubnets() {
+  const set = new Set();
+  for (const addrs of Object.values(os.networkInterfaces()))
+    for (const a of addrs || []) if (a.family === 'IPv4' && !a.internal && isPrivateIPv4(a.address)) set.add(a.address.split('.').slice(0, 3).join('.'));
+  return [...set];
+}
+async function scanTcp5555(timeoutMs = 450, concurrency = 64) {
+  const subs = localSubnets();
+  const self = new Set();
+  for (const addrs of Object.values(os.networkInterfaces())) for (const a of addrs || []) if (a.family === 'IPv4') self.add(a.address);
+  const targets = [];
+  for (const s of subs) for (let i = 1; i <= 254; i++) { const ip = s + '.' + i; if (!self.has(ip)) targets.push(ip); }
+  const open = [];
+  let idx = 0;
+  const worker = async () => { while (idx < targets.length) { const ip = targets[idx++]; if (await portOpen(ip, 5555, timeoutMs)) open.push(ip); } };
+  await Promise.all(Array.from({ length: Math.min(concurrency, targets.length || 1) }, worker));
+  return open;
+}
+async function handleScan(req, res) {
+  if (!apiGuard(req, res)) return;
+  const host = url_q(req, 'host');
+  const pairedInst = new Set(keystore.list().map((k) => k.instance));
+  const pairedHost = new Set(keystore.list().map((k) => k.peerHost).filter(Boolean));
+  const disc = mdns.discoverable(host);
+  let mdnsList = [];
+  if (disc) { try { mdnsList = await mdns.connect(2600, host); } catch (e) { mdnsList = []; } }
+  let tcpIps = [];
+  try { tcpIps = await scanTcp5555(); } catch (e) { tcpIps = []; }
+  const byIp = new Map();
+  for (const d of mdnsList) if (d.ip) byIp.set(d.ip, { ip: d.ip, port: d.port, name: d.instance, kind: 'mdns', paired: pairedInst.has(d.instance) || pairedHost.has(d.ip) });
+  for (const ip of tcpIps) {
+    if (byIp.has(ip)) { const e = byIp.get(ip); e.tcp5555 = true; if (!e.paired) e.paired = pairedHost.has(ip); }
+    else byIp.set(ip, { ip, port: 5555, name: '', kind: 'tcp', paired: pairedHost.has(ip) });
+  }
+  const found = [...byIp.values()].map((d) => ({
+    name: d.name || d.ip, ip: d.ip, port: d.port, kind: d.kind, paired: !!d.paired,
+  }));
+  json(res, 200, { devices: found, discoverable: disc });
+}
+async function handleDevices(req, res) {
+  if (!apiGuard(req, res)) return;
+  let b;
+  try { b = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
+  const act = String(b.action || '').toLowerCase();
+  if (act === 'add') {
+    const d = devices.upsert({ ip: b.ip, port: b.port, name: b.name, brand: b.brand, model: b.model, wireless: b.wireless, android: b.android });
+    return d ? json(res, 200, { device: d, devices: devices.list() }) : json(res, 400, { error: 'bad-ip' });
+  }
+  if (act === 'rename') { const d = devices.patch({ id: b.id, name: b.name }); return d ? json(res, 200, { device: d, devices: devices.list() }) : json(res, 404, { error: 'not-found' }); }
+  if (act === 'pin')    { const d = devices.patch({ id: b.id, pinned: !!b.pinned }); return d ? json(res, 200, { device: d, devices: devices.list() }) : json(res, 404, { error: 'not-found' }); }
+  if (act === 'delete') { return devices.remove({ id: b.id }) ? json(res, 200, { devices: devices.list() }) : json(res, 404, { error: 'not-found' }); }
+  json(res, 400, { error: 'unknown-action' });
+}
+
 // ── HTTP 服务（handler 抽出，供 http/https 两个 server 共用）──
 const handler = (req, res) => {
   let url;
@@ -443,12 +520,30 @@ const handler = (req, res) => {
   if (url.pathname === apiPost && req.method === 'POST') { handlePair(req, res); return; }
   if (url.pathname === apiRecover && (req.method === 'POST' || req.method === 'GET')) { handleRecover(req, res); return; }
   if (url.pathname === `${conf.prefix}/discover` && req.method === 'GET') { handleDiscover(req, res); return; }
+  if (url.pathname === `${conf.prefix}/devices` && req.method === 'POST') { handleDevices(req, res); return; }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405).end('method not allowed');
     return;
   }
   if (url.pathname === `${conf.prefix}/health`) {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end('boxadb fnos ok\n');
+    return;
+  }
+  if (url.pathname === `${conf.prefix}/devices` && req.method === 'GET') { handleDevicesGet(req, res); return; }
+  if (url.pathname === `${conf.prefix}/scan` && req.method === 'GET') { handleScan(req, res); return; }
+  // 把桥的这把统一 adb key 下发给已鉴权的浏览器，让设备对其授权一次即可跨端免重复。
+  if (url.pathname === `${conf.prefix}/adbkey` && req.method === 'GET') {
+    if (conf.adminRequired && String(req.headers['x-trim-isadmin'] || '').toLowerCase() !== 'true') {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }).end('admin only'); return;
+    }
+    try {
+      const { keyPem } = keystore.identity();
+      const der = crypto.createPrivateKey(keyPem).export({ type: 'pkcs8', format: 'der' });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+        .end(JSON.stringify({ key: der.toString('base64'), name: 'boxadb@nas' }));
+    } catch (e) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }).end('key error: ' + e.message);
+    }
     return;
   }
   if (url.pathname === `${conf.prefix}/nasfile`) { handleNasFile(req, res, url); return; }
@@ -475,6 +570,7 @@ const say = (...a) => console.log(new Date().toISOString(), ...a);
 
 function boot() {
   keystore.init(conf.stateDir);
+  devices.init(conf.stateDir);
   if (conf.socketPath) {
     try { fs.rmSync(conf.socketPath, { force: true }); } catch {}
     app.listen(conf.socketPath, () => {
